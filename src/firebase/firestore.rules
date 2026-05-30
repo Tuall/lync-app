@@ -1,0 +1,97 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuth() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return request.auth.uid == uid;
+    }
+
+    // The only fields another authenticated user is ever allowed to touch
+    // on someone else's user doc are: connections, sentRequests, followers, following.
+    // Everything else (email, bio, profilePicture, etc.) is owner-only.
+    function isConnectionWrite() {
+      let allowed = ['connections', 'sentRequests', 'followers', 'following'];
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowed);
+    }
+
+    match /users/{userId} {
+      allow read: if isAuth();
+      allow create: if isOwner(userId);
+      allow update: if isOwner(userId) || (isAuth() && isConnectionWrite());
+      allow delete: if isOwner(userId);
+    }
+
+    match /analytics/{userId} {
+      allow read:   if isOwner(userId);
+      allow create: if isOwner(userId);
+      allow update: if isAuth();
+    }
+
+    match /posts/{postId} {
+      allow read:   if isAuth();
+      allow create: if isAuth() && request.resource.data.authorId == request.auth.uid;
+      allow update: if isAuth();
+      allow delete: if isAuth() && resource.data.authorId == request.auth.uid;
+    }
+
+    match /comments/{commentId} {
+      allow read:          if isAuth();
+      allow create:        if isAuth() && request.resource.data.authorId == request.auth.uid;
+      allow update, delete: if isAuth() && resource.data.authorId == request.auth.uid;
+    }
+
+    match /connectionRequests/{reqId} {
+      allow read:          if isAuth();
+      allow create, update: if isAuth();
+      allow delete:         if isAuth() && (
+        resource.data.senderId   == request.auth.uid ||
+        resource.data.receiverId == request.auth.uid
+      );
+    }
+
+    match /follows/{followId} {
+      allow read:   if isAuth();
+      allow create: if isAuth() && request.resource.data.followerId == request.auth.uid;
+      allow delete: if isAuth() && resource.data.followerId == request.auth.uid;
+    }
+
+    match /conversations/{conversationId} {
+      allow read, write: if isAuth();
+      match /messages/{messageId} {
+        allow read:   if isAuth();
+        allow create: if isAuth() && request.resource.data.senderId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isAuth() && resource.data.senderId == request.auth.uid;
+      }
+    }
+
+    match /jobs/{jobId} {
+      allow read:   if isAuth();
+      allow create: if isAuth() && request.resource.data.postedBy == request.auth.uid;
+      allow update: if isAuth() && (
+        resource.data.postedBy == request.auth.uid ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['applicantCount'])
+      );
+      allow delete: if isAuth() && resource.data.postedBy == request.auth.uid;
+    }
+
+    match /applications/{applicationId} {
+      allow read: if isAuth() && (
+        resource.data.applicantId == request.auth.uid ||
+        resource.data.employerId  == request.auth.uid
+      );
+      allow create: if isAuth() && request.resource.data.applicantId == request.auth.uid;
+      allow update: if isAuth() && resource.data.employerId == request.auth.uid;
+    }
+
+    match /notifications/{notificationId} {
+      allow read:          if isAuth() && resource.data.userId == request.auth.uid;
+      allow create:        if isAuth();
+      allow update, delete: if isAuth() && resource.data.userId == request.auth.uid;
+    }
+  }
+}
